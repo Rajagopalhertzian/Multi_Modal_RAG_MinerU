@@ -1,0 +1,186 @@
+name: CD Pipeline
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+      version:
+        description: 'Version to deploy (tag or latest)'
+        required: false
+        default: 'latest'
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+
+jobs:
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'staging')
+    environment: staging
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsDeploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set image tag
+        run: |
+          echo "IMAGE_TAG=${{ github.sha }}" >> $GITHUB_ENV
+          echo "IMAGE_TAG_SHORT=$(echo ${{ github.sha }} | cut -c1-7)" >> $GITHUB_ENV
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.api
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-api:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-api:latest
+
+      - name: Build and push Web image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.web
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-web:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-web:latest
+
+      - name: Build and push Worker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.worker
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-worker:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-staging-worker:latest
+
+      - name: Deploy to ECS (Staging)
+        run: |
+          cd infra/terraform
+          terraform init
+          terraform workspace select staging || terraform workspace new staging
+          terraform apply -auto-approve \
+            -var="environment=staging" \
+            -var="api_image_tag=${{ env.IMAGE_TAG }}" \
+            -var="web_image_tag=${{ env.IMAGE_TAG }}" \
+            -var="worker_image_tag=${{ env.IMAGE_TAG }}"
+
+      - name: Run smoke tests
+        run: |
+          sleep 60
+          curl -f https://staging.mmrag.example.com/health || exit 1
+          curl -f https://staging.mmrag.example.com/api/v1/health || exit 1
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production')
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsDeploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set image tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "IMAGE_TAG=${{ github.ref_name }}" >> $GITHUB_ENV
+          else
+            echo "IMAGE_TAG=${{ github.event.inputs.version }}" >> $GITHUB_ENV
+          fi
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.api
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-api:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-api:latest
+
+      - name: Build and push Web image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.web
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-web:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-web:latest
+
+      - name: Build and push Worker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.worker
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-worker:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/mmrag-prod-worker:latest
+
+      - name: Deploy to ECS (Production)
+        run: |
+          cd infra/terraform
+          terraform init
+          terraform workspace select production || terraform workspace new production
+          terraform apply -auto-approve \
+            -var="environment=prod" \
+            -var="api_image_tag=${{ env.IMAGE_TAG }}" \
+            -var="web_image_tag=${{ env.IMAGE_TAG }}" \
+            -var="worker_image_tag=${{ env.IMAGE_TAG }}"
+
+      - name: Run smoke tests
+        run: |
+          sleep 60
+          curl -f https://mmrag.example.com/health || exit 1
+          curl -f https://mmrag.example.com/api/v1/health || exit 1
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

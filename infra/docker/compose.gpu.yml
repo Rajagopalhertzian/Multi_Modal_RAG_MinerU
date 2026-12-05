@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  # ---------------------------------------------------------------------------
+  # Worker - MinerU Document Processing (GPU enabled)
+  # ---------------------------------------------------------------------------
+  worker:
+    build:
+      context: ../../backend
+      dockerfile: ../infra/docker/Dockerfile.worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - MINERU_TIER=advanced  # Use higher accuracy tier with GPU
+    # Override memory limits for GPU workloads
+    deploy:
+      resources:
+        limits:
+          memory: 16G
+        reservations:
+          memory: 8G
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -1,0 +1,74 @@
+# Terraform variables for mmrag deployment
+# Copy this file to terraform.tfvars and fill in your values
+
+# AWS Configuration
+aws_region = "us-east-1"
+environment = "prod"
+
+# VPC Configuration
+vpc_cidr = "10.0.0.0/16"
+public_subnet_cidrs = ["10.0.1.0/24", "10.0.2.0/24"]
+private_subnet_cidrs = ["10.0.11.0/24", "10.0.12.0/24"]
+database_subnet_cidrs = ["10.0.21.0/24", "10.0.22.0/24"]
+availability_zones = ["us-east-1a", "us-east-1b"]
+nat_gateway_enabled = true
+
+# Database Configuration
+db_instance_class = "db.r6g.xlarge"
+db_allocated_storage = 100
+db_username = "mmrag"
+db_password = "CHANGE_ME_IN_PRODUCTION"  # Use AWS Secrets Manager in production!
+db_name = "mmrag"
+backup_retention_period = 7
+deletion_protection = true
+multi_az = true
+
+# API Service Configuration
+api_cpu = 1024
+api_memory = 2048
+api_desired_count = 2
+api_min_count = 2
+api_max_count = 6
+
+# Web Service Configuration
+web_cpu = 256
+web_memory = 512
+web_desired_count = 2
+web_min_count = 2
+web_max_count = 4
+
+# Worker Service Configuration
+worker_cpu = 4096
+worker_memory = 16384
+worker_max_count = 10
+
+# Qdrant Configuration
+qdrant_cpu = 2048
+qdrant_memory = 8192
+qdrant_replica_count = 1
+
+# LLM Configuration
+llm_provider = "groq"  # groq, bedrock, openai, anthropic, local
+llm_model = "llama-3.3-70b-versatile"
+groq_api_key = "gsk_YOUR_KEY_HERE"
+anthropic_api_key = ""
+openai_api_key = ""
+openai_base_url = ""  # For local/vLLM: http://host.docker.internal:11434/v1
+
+# Embedding Configuration
+embed_model = "BAAI/bge-m3"
+embed_provider = "local"  # local, bedrock, cohere, openai
+cohere_api_key = ""
+
+# MinerU Configuration
+mineru_tier = "flash"  # flash, basic, standard, advanced
+
+# Security
+certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+allowed_cidrs = ["10.0.0.0/8", "192.168.0.0/16"]
+
+# Secrets Manager ARNs (optional)
+secrets_manager_arns = []
+
+# Bedrock Model ARNs (optional, for IAM policy)
+bedrock_model_arns = []
